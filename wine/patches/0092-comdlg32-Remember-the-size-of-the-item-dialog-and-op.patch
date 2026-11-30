@@ -1,0 +1,100 @@
+From c33fe592a4a74e97c3063027b7b78c5bd5443302 Mon Sep 17 00:00:00 2001
+From: chitulinux <chitulinux@invalid>
+Date: Mon, 30 Nov 2026 22:31:03 +0100
+Subject: [PATCH] comdlg32: Remember the size of the item dialog, and
+ optionally prefer the last folder over SetFolder.
+
+Windows opens IFileDialog at the size the user last gave it; Wine always
+used the template size. Save the size when the dialog closes and restore
+it, around the same center and inside the monitor's work area.
+
+Some applications (CHITUBOX) SetFolder a fixed folder every time, so the
+dialog never starts where the user saved last. With
+WINE_FILEDIALOG_LASTFOLDER set, the folder from LastVisitedMRU wins.
+---
+ dlls/comdlg32/itemdlg.c | 48 +++++++++++++++++++++++++++++++++++++----
+ 1 file changed, 44 insertions(+), 4 deletions(-)
+
+diff --git a/dlls/comdlg32/itemdlg.c b/dlls/comdlg32/itemdlg.c
+index ede7a6ce7b9..87005260d58 100644
+--- a/dlls/comdlg32/itemdlg.c
++++ b/dlls/comdlg32/itemdlg.c
+@@ -2022,10 +2022,12 @@ static HRESULT init_explorerbrowser(FileDialogImpl *This)
+             ERR("SetSite failed, 0x%08lx\n", hr);
+     }
+ 
+-    /* Browse somewhere */
+-    psi_mru = This->psi_setfolder ? NULL : get_mru_folder();
+-    psi_folder = This->psi_setfolder ? This->psi_setfolder :
+-                 psi_mru ? psi_mru : This->psi_defaultfolder;
++    /* Browse somewhere; WINE_FILEDIALOG_LASTFOLDER lets the last folder win over SetFolder,
++     * for applications that always set the same folder */
++    psi_mru = This->psi_setfolder && !GetEnvironmentVariableW(L"WINE_FILEDIALOG_LASTFOLDER", NULL, 0) ?
++              NULL : get_mru_folder();
++    psi_folder = psi_mru ? psi_mru :
++                 This->psi_setfolder ? This->psi_setfolder : This->psi_defaultfolder;
+     IExplorerBrowser_BrowseToObject(This->peb, (IUnknown*)psi_folder, SBSP_DEFBROWSER);
+     if(psi_mru) IShellItem_Release(psi_mru);
+ 
+@@ -2132,6 +2134,41 @@ static LRESULT CALLBACK dropdown_subclass_proc(HWND hwnd, UINT umessage, WPARAM
+     return CallWindowProcW((WNDPROC)GetPropW(hwnd, L"itemdlg_oldwndproc"), hwnd, umessage, wparam, lparam);
+ }
+ 
++#define DIALOG_SIZE_KEY L"Software\\Wine\\FileDialog"
++
++/* Like Windows, open at the size the user last gave the dialog, around the same center */
++static void restore_dialog_size(HWND hwnd)
++{
++    MONITORINFO mi = {sizeof(mi)};
++    DWORD len = sizeof(SIZE);
++    SIZE size;
++    RECT rc;
++    int x, y;
++
++    if(RegGetValueW(HKEY_CURRENT_USER, DIALOG_SIZE_KEY, L"ItemDialogSize", RRF_RT_REG_BINARY, NULL, &size, &len) ||
++       len != sizeof(size))
++        return;
++    GetWindowRect(hwnd, &rc);
++    GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi);
++    size.cx = min(size.cx, mi.rcWork.right - mi.rcWork.left);
++    size.cy = min(size.cy, mi.rcWork.bottom - mi.rcWork.top);
++    x = max(mi.rcWork.left, min((rc.left + rc.right - size.cx) / 2, mi.rcWork.right - size.cx));
++    y = max(mi.rcWork.top, min((rc.top + rc.bottom - size.cy) / 2, mi.rcWork.bottom - size.cy));
++    SetWindowPos(hwnd, NULL, x, y, size.cx, size.cy, SWP_NOZORDER | SWP_NOACTIVATE);
++}
++
++static void save_dialog_size(HWND hwnd)
++{
++    SIZE size;
++    RECT rc;
++
++    if(IsZoomed(hwnd) || IsIconic(hwnd) || !GetWindowRect(hwnd, &rc))
++        return;
++    size.cx = rc.right - rc.left;
++    size.cy = rc.bottom - rc.top;
++    RegSetKeyValueW(HKEY_CURRENT_USER, DIALOG_SIZE_KEY, L"ItemDialogSize", REG_BINARY, &size, sizeof(size));
++}
++
+ static LRESULT on_wm_initdialog(HWND hwnd, LPARAM lParam)
+ {
+     FileDialogImpl *This = (FileDialogImpl*)lParam;
+@@ -2215,6 +2252,7 @@ static LRESULT on_wm_initdialog(HWND hwnd, LPARAM lParam)
+             (HANDLE)SetWindowLongPtrW(dropdown_hwnd, GWLP_WNDPROC, (LONG_PTR)dropdown_subclass_proc));
+     }
+ 
++    restore_dialog_size(hwnd);
+     ctrl_container_reparent(This, This->dlg_hwnd);
+     init_explorerbrowser(This);
+     init_toolbar(This, hwnd);
+@@ -2252,6 +2290,8 @@ static LRESULT on_wm_destroy(FileDialogImpl *This)
+ {
+     TRACE("%p\n", This);
+ 
++    save_dialog_size(This->dlg_hwnd);
++
+     if(This->peb)
+     {
+         IExplorerBrowser_Destroy(This->peb);
+-- 
+2.53.0
+

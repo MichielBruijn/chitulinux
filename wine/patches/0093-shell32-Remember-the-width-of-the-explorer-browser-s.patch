@@ -1,0 +1,57 @@
+From dd7b0241a68cd7764f0c12289e184ce417b048c4 Mon Sep 17 00:00:00 2001
+From: chitulinux <chitulinux@invalid>
+Date: Mon, 30 Nov 2026 22:57:28 +0100
+Subject: [PATCH] shell32: Remember the width of the explorer browser's
+ navigation pane.
+
+Like Windows, open the folder tree at the width the user last dragged the
+splitter to, kept in 96 DPI units so it survives a scale change.
+---
+ dlls/shell32/ebrowser.c | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/dlls/shell32/ebrowser.c b/dlls/shell32/ebrowser.c
+index dc31421da91..74c9435d607 100644
+--- a/dlls/shell32/ebrowser.c
++++ b/dlls/shell32/ebrowser.c
+@@ -35,6 +35,7 @@
+ WINE_DEFAULT_DEBUG_CHANNEL(shell);
+ 
+ #define SPLITTER_WIDTH 2
++#define NAVPANE_KEY L"Software\\Wine\\ExplorerBrowser"
+ #define NP_MIN_WIDTH 60
+ #define NP_DEFAULT_WIDTH 150
+ #define SV_MIN_WIDTH 150
+@@ -538,6 +539,9 @@ static LRESULT navpane_splitter_endresize(ExplorerBrowserImpl *This, HWND hwnd,
+         new_width = This->sv_rc.right - sv_min_width;
+ 
+     This->navpane.width = new_width;
++    /* remembered in 96 DPI units, like Windows keeps the width the user gave it */
++    new_width = MulDiv(new_width, USER_DEFAULT_SCREEN_DPI, This->dpix);
++    RegSetKeyValueW(HKEY_CURRENT_USER, NAVPANE_KEY, L"NavPaneWidth", REG_DWORD, &new_width, sizeof(new_width));
+ 
+     update_layout(This);
+     size_panes(This);
+@@ -841,6 +845,7 @@ static HRESULT WINAPI IExplorerBrowser_fnInitialize(IExplorerBrowser *iface,
+     WNDCLASSW wc;
+     LONG style;
+     HDC parent_dc;
++    DWORD width, len;
+ 
+     TRACE("%p (%p, %p, %p)\n", This, hwndParent, prc, pfs);
+ 
+@@ -870,7 +875,10 @@ static HRESULT WINAPI IExplorerBrowser_fnInitialize(IExplorerBrowser *iface,
+     This->dpix = GetDeviceCaps(parent_dc, LOGPIXELSX);
+     ReleaseDC(hwndParent, parent_dc);
+ 
+-    This->navpane.width = MulDiv(NP_DEFAULT_WIDTH, This->dpix, USER_DEFAULT_SCREEN_DPI);
++    len = sizeof(width);
++    if(RegGetValueW(HKEY_CURRENT_USER, NAVPANE_KEY, L"NavPaneWidth", RRF_RT_REG_DWORD, NULL, &width, &len))
++        width = NP_DEFAULT_WIDTH;
++    This->navpane.width = MulDiv(width, This->dpix, USER_DEFAULT_SCREEN_DPI);
+ 
+     style = WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS;
+     if (!(This->eb_options & EBO_NOBORDER))
+-- 
+2.53.0
+

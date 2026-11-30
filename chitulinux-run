@@ -543,6 +543,8 @@ start_chitubox()  # FILE...
     # the sandboxed renderer hangs on its own desktop under Wine (get_desktop_window fails): Messages stays empty
     export QTWEBENGINE_DISABLE_SANDBOX="${QTWEBENGINE_DISABLE_SANDBOX:-1}"
     export DXVK_LOG_LEVEL="${DXVK_LOG_LEVEL:-warn}" DXVK_LOG_PATH="${DXVK_LOG_PATH:-none}"
+    # CHITUBOX always gives its open/save dialog the same folder: start in the one used last (wine/patches/0092-*)
+    export WINE_FILEDIALOG_LASTFOLDER=1
     local args=() f
     for f in "$@"; do
         [ -e "$f" ] && f="$("$WINE" winepath -w "$(readlink -f "$f")" 2>/dev/null)"

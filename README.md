@@ -31,7 +31,7 @@ And as with [TopSo'Linux](https://github.com/MichielBruijn/topsolinux), whose pa
 - text and icons at the desktop's scale, or one you choose (right-click the app icon → Settings)
 - choose the GPU on a laptop with two (Intel or NVIDIA)
 - `Z:` is your home folder, no drive letters for USB sticks and SD cards
-- open and save dialogs start in the folder you used last
+- open and save dialogs start in the folder you used last, at the size (and folder tree width) you last gave them
 - an app menu entry with CHITUBOX's own icon, `.chitubox` projects open with it
 
 ## Tested
