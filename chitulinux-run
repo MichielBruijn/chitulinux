@@ -7,6 +7,7 @@
 #   update             look for a newer ChituLinux (GitHub) and a newer CHITUBOX installer (~/Downloads)
 #   update-check on|off  whether a start looks for a newer ChituLinux (once a day; on)
 #   settings           scale, graphics, Wine's tools
+#   spacemouse         SpaceMouse speeds and axes (works right away, also while CHITUBOX runs)
 #   scale PERCENT|auto size of text and icons (100 = normal; auto follows the desktop)
 #   rpp URL|off        send to Resin Print Portal: a printer "RPP (...)" in CHITUBOX (e.g. http://host:5001)
 #   winecfg | regedit | shell
@@ -278,6 +279,9 @@ apply_scale()
 setup_gpu()
 {
     local mode="${CHITUBOX_GPU:-$(cat "$DATA/gpu" 2>/dev/null)}"
+    # GNOME's "Launch Using Discrete Graphics Card" (can't be hidden per app) hangs CHITUBOX's
+    # render threads in NVIDIA's Vulkan driver: only the setting picks the GPU
+    unset __GLX_VENDOR_LIBRARY_NAME __NV_PRIME_RENDER_OFFLOAD __VK_LAYER_NV_optimus VK_LOADER_DRIVERS_SELECT DRI_PRIME
     case "${mode:-auto}" in
         intel)  export DXVK_FILTER_DEVICE_NAME="${DXVK_FILTER_DEVICE_NAME:-Intel}" ;;
         nvidia) export DXVK_FILTER_DEVICE_NAME="${DXVK_FILTER_DEVICE_NAME:-NVIDIA}"
@@ -311,11 +315,15 @@ Categories=Graphics;3DGraphics;Engineering;
 MimeType=application/x-chitubox;model/stl;model/obj;model/3mf;
 StartupWMClass=chitubox.exe
 StartupNotify=true
-Actions=settings;update;winecfg;stop;
+Actions=settings;spacemouse;update;winecfg;stop;
 
 [Desktop Action settings]
 Name=Settings (scaling, graphics, Wine)
 Exec=$q settings
+
+[Desktop Action spacemouse]
+Name=SpaceMouse settings
+Exec=$q spacemouse
 
 [Desktop Action update]
 Name=Check for updates
@@ -576,6 +584,8 @@ case "${1:-}" in
                esac ;;
     settings)  export CHITULINUX_RUN="$SELF" CHITULINUX_HOME="$DATA"
                python3 "$TOOLS/settings.py" 2>>"$LOG" || [ $? != 2 ] || exec "$0" winecfg ;;
+    # without GTK 3 the settings are in regedit, HKEY_CURRENT_USER\Software\Wine\SpaceMouse
+    spacemouse) python3 "$TOOLS/spacemouse.py" 2>>"$LOG" || [ $? != 2 ] || exec "$0" regedit ;;
     rpp)       case "${2:-}" in
                    ''|-h|--help) msg "usage: rpp URL|off"; exit 1 ;;
                    off) rm -f "$DATA/rpp-url"; msg "no RPP printer in CHITUBOX from the next start" ;;

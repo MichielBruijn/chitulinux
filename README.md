@@ -29,7 +29,10 @@ Under a plain Wine it either hangs at the start or closes when you make a new pr
 And as with [TopSo'Linux](https://github.com/MichielBruijn/topsolinux), whose patched Wine this uses:
 
 - text and icons at the desktop's scale, or one you choose (right-click the app icon → Settings)
-- choose the GPU on a laptop with two (Intel or NVIDIA)
+- choose the GPU on a laptop with two (Intel or NVIDIA) in Settings; GNOME's "Launch Using Discrete
+  Graphics Card" is ignored, under it CHITUBOX could hang in NVIDIA's Vulkan driver
+- SpaceMouse speeds, directions and axes, used right away (right-click the app icon → SpaceMouse settings;
+  `wine/patches/0094-*`)
 - `Z:` is your home folder, no drive letters for USB sticks and SD cards
 - open and save dialogs start in the folder you used last, at the size (and folder tree width) you last gave them
 - an app menu entry with CHITUBOX's own icon, `.chitubox` projects open with it
@@ -94,6 +97,7 @@ ChituLinux-<version>-x86_64.AppImage install [EXE]    install or update CHITUBOX
 ChituLinux-<version>-x86_64.AppImage update           look for a newer ChituLinux and CHITUBOX
 ChituLinux-<version>-x86_64.AppImage update-check on|off
 ChituLinux-<version>-x86_64.AppImage settings         scale, GPU, Wine's tools
+ChituLinux-<version>-x86_64.AppImage spacemouse       SpaceMouse speeds and axes
 ChituLinux-<version>-x86_64.AppImage scale 150|auto   size of text and icons
 ChituLinux-<version>-x86_64.AppImage rpp URL|off      send to Resin Print Portal
 ChituLinux-<version>-x86_64.AppImage winecfg|regedit|shell

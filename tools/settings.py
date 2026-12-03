@@ -186,6 +186,7 @@ class Window(Gtk.Window):
         for label, command, tip in (
                 ('Wine configuration...', 'winecfg', 'Wine\'s own settings (winecfg). A scale set there '
                                                      'is replaced by the one set here.'),
+                ('SpaceMouse...', 'spacemouse', 'Speeds and axes, used right away'),
                 ('Registry editor...', 'regedit', None),
                 ('Check for updates...', 'update', 'A newer ChituLinux on GitHub, a newer CHITUBOX installer '
                                                   'in Downloads')):

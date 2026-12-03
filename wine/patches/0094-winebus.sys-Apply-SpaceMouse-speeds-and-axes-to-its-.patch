@@ -1,0 +1,182 @@
+From 029629b10bef8418f4198347a3fbe4612ea6382e Mon Sep 17 00:00:00 2001
+From: chitulinux <chitulinux@invalid>
+Date: Thu, 3 Dec 2026 18:02:50 +0100
+Subject: [PATCH] winebus.sys: Apply SpaceMouse speeds and axes to its hidraw
+ reports.
+
+For applications that read a 3Dconnexion SpaceMouse's HID reports
+themselves (CHITUBOX): scale, reverse and reorder its six axes with
+TranslationSpeed, RotationSpeed, AxisSigns and AxisMap from
+HKCU\Software\Wine\SpaceMouse, read again at the start of every motion.
+Without these values the reports pass unchanged.
+---
+ dlls/winebus.sys/main.c | 132 ++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 132 insertions(+)
+
+diff --git a/dlls/winebus.sys/main.c b/dlls/winebus.sys/main.c
+index 8be5077e1b4..dd4e44c0a47 100644
+--- a/dlls/winebus.sys/main.c
++++ b/dlls/winebus.sys/main.c
+@@ -70,6 +70,7 @@ enum device_state
+ 
+ #define HIDRAW_FIXUP_DUALSHOCK_BT 0x1
+ #define HIDRAW_FIXUP_DUALSENSE_BT 0x2
++#define HIDRAW_FIXUP_SPACEMOUSE 0x4
+ 
+ struct device_extension
+ {
+@@ -343,6 +344,130 @@ static void remove_pending_irps(DEVICE_OBJECT *device)
+     }
+ }
+ 
++/* 3Dconnexion SpaceMouse, for applications that read its HID reports themselves: speeds, directions and
++ * order of the six axes from HKCU\Software\Wine\SpaceMouse. TranslationSpeed and RotationSpeed ("1.5"),
++ * AxisSigns ("1,-1,1,1,1,1") and AxisMap ("0,2,1,3,4,5": axis i gets the device's axis AxisMap[i]),
++ * all REG_SZ. Without them the reports pass unchanged. */
++static BOOL is_spacemouse(WORD vid, WORD pid)
++{
++    return vid == 0x256f || (vid == 0x046d && pid >= 0xc603 && pid <= 0xc62b);
++}
++
++static struct
++{
++    float speed[2]; /* translation, rotation */
++    int sign[6];
++    int map[6];
++} spacemouse;
++
++static float spacemouse_parse_speed(const WCHAR *str)
++{
++    float value = 0, scale = 0;
++
++    for (; (*str >= '0' && *str <= '9') || (*str == '.' && !scale); str++)
++    {
++        if (*str == '.') scale = 1;
++        else
++        {
++            value = value * 10 + (*str - '0');
++            if (scale) scale *= 10;
++        }
++    }
++    if (scale) value /= scale;
++    return *str || value <= 0 || value > 100 ? 1 : value;
++}
++
++static BOOL spacemouse_parse_axes(const WCHAR *str, int *out)
++{
++    int i, value, negative;
++
++    for (i = 0; i < 6; i++)
++    {
++        if (i && *str++ != ',') return FALSE;
++        if ((negative = *str == '-')) str++;
++        if (*str < '0' || *str > '9') return FALSE;
++        for (value = 0; *str >= '0' && *str <= '9' && value < 100; str++) value = value * 10 + (*str - '0');
++        out[i] = negative ? -value : value;
++    }
++    return !*str;
++}
++
++static void spacemouse_load_settings(void)
++{
++    static const WCHAR *names[] = {L"TranslationSpeed", L"RotationSpeed", L"AxisSigns", L"AxisMap"};
++    char buffer[offsetof(KEY_VALUE_PARTIAL_INFORMATION, Data[66 * sizeof(WCHAR)])];
++    KEY_VALUE_PARTIAL_INFORMATION *info = (KEY_VALUE_PARTIAL_INFORMATION *)buffer;
++    WCHAR *value = (WCHAR *)info->Data;
++    int i, j, list[6], seen;
++    OBJECT_ATTRIBUTES attr;
++    UNICODE_STRING str;
++    HANDLE hkcu, key;
++    DWORD size;
++
++    spacemouse.speed[0] = spacemouse.speed[1] = 1;
++    for (i = 0; i < 6; i++)
++    {
++        spacemouse.sign[i] = 1;
++        spacemouse.map[i] = i;
++    }
++
++    if (RtlOpenCurrentUser(KEY_READ, &hkcu)) return;
++    RtlInitUnicodeString(&str, L"Software\\Wine\\SpaceMouse");
++    InitializeObjectAttributes(&attr, &str, OBJ_CASE_INSENSITIVE, hkcu, NULL);
++    if (NtOpenKey(&key, KEY_READ, &attr)) key = 0;
++    NtClose(hkcu);
++    if (!key) return;
++
++    for (i = 0; i < ARRAY_SIZE(names); i++)
++    {
++        RtlInitUnicodeString(&str, names[i]);
++        if (NtQueryValueKey(key, &str, KeyValuePartialInformation, info, sizeof(buffer) - sizeof(WCHAR), &size)) continue;
++        if (info->Type != REG_SZ) continue;
++        value[info->DataLength / sizeof(WCHAR)] = 0;
++
++        if (i < 2) spacemouse.speed[i] = spacemouse_parse_speed(value);
++        else if (!spacemouse_parse_axes(value, list)) WARN("ignoring %s %s\n", debugstr_w(names[i]), debugstr_w(value));
++        else if (i == 2) for (j = 0; j < 6; j++) spacemouse.sign[j] = list[j] < 0 ? -1 : 1;
++        else
++        {
++            for (j = seen = 0; j < 6; j++) if (list[j] >= 0 && list[j] < 6) seen |= 1 << list[j];
++            if (seen == 0x3f) memcpy(spacemouse.map, list, sizeof(list));
++            else WARN("ignoring AxisMap %s, not a permutation of 0-5\n", debugstr_w(value));
++        }
++    }
++    NtClose(key);
++    TRACE("speeds %f %f\n", spacemouse.speed[0], spacemouse.speed[1]);
++}
++
++/* report 1 has the translation (or all six axes), report 2 the rotation: int16 little endian each */
++static void spacemouse_fixup(BYTE *report, DWORD length)
++{
++    /* shortcut: one state for all SpaceMice, fine with the usual single one connected */
++    static short in[6];
++    static BOOL moving;
++    int i, first, count, value;
++    BOOL still = TRUE;
++
++    if (report[0] == 1 && length >= 13) first = 0, count = 6;
++    else if (report[0] == 1 && length >= 7) first = 0, count = 3;
++    else if (report[0] == 2 && length >= 7) first = 3, count = 3;
++    else return;
++
++    for (i = 0; i < count; i++) in[first + i] = (short)(report[1 + 2 * i] | report[2 + 2 * i] << 8);
++    for (i = 0; i < 6; i++) if (in[i]) still = FALSE;
++    /* read again at the start of every motion, so a change works right away */
++    if (!moving && !still) spacemouse_load_settings();
++    moving = !still;
++
++    for (i = 0; i < count; i++)
++    {
++        value = in[spacemouse.map[first + i]] * spacemouse.sign[first + i] * spacemouse.speed[first + i >= 3];
++        value = value > 32767 ? 32767 : value < -32768 ? -32768 : value;
++        report[1 + 2 * i] = value & 0xff;
++        report[2 + 2 * i] = (value >> 8) & 0xff;
++    }
++}
++
+ static DEVICE_OBJECT *bus_create_hid_device(struct device_desc *desc, UINT64 unix_device)
+ {
+     struct device_extension *ext;
+@@ -383,6 +508,11 @@ static DEVICE_OBJECT *bus_create_hid_device(struct device_desc *desc, UINT64 uni
+         TRACE("Enabling report fixup for Bluetooth DualSense device %p\n", device);
+         ext->report_fixups |= HIDRAW_FIXUP_DUALSENSE_BT;
+     }
++    if (desc->is_hidraw && is_spacemouse(desc->vid, desc->pid))
++    {
++        TRACE("Enabling report fixup for SpaceMouse device %p\n", device);
++        ext->report_fixups |= HIDRAW_FIXUP_SPACEMOUSE;
++    }
+ 
+     InitializeCriticalSectionEx(&ext->cs, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);
+     ext->cs.DebugInfo->Spare[0] = (DWORD_PTR)(__FILE__ ": cs");
+@@ -638,6 +768,8 @@ static void process_hid_report(DEVICE_OBJECT *device, BYTE *report_buf, DWORD re
+         report_len = last_report->length;
+     }
+ 
++    if (ext->report_fixups & HIDRAW_FIXUP_SPACEMOUSE) spacemouse_fixup(report_buf, report_len);
++
+     size = offsetof(struct hid_report, buffer[report_len]);
+     if (!(report = RtlAllocateHeap(GetProcessHeap(), 0, size)))
+     {
+-- 
+2.53.0
+
