@@ -95,6 +95,25 @@ make_prefix()
     touch "$WINEPREFIX/.chitulinux"
 }
 
+# without a tray on the desktop (GNOME) Wine shows tray icons in a little window of its own; a tray that is
+# there (KDE) still gets them
+hide_tray_window()
+{
+    grep -q '^"ShowSystray"=dword:00000000' "$WINEPREFIX/user.reg" 2>/dev/null ||
+        "$WINE" reg add 'HKCU\Software\Wine\Explorer' /v ShowSystray /t REG_DWORD /d 0 /f >/dev/null 2>&1
+}
+
+# CHITUBOX starts ChituManager (its account, a tray icon) and sometimes leaves it running after it quit, and
+# with it Wine
+stop_chitumanager()
+{
+    chitubox_running && return
+    local p
+    for p in $(pgrep -u "$(id -u)" -f 'ChituManager\\ChituManager'); do
+        tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | grep -qxF "WINEPREFIX=$WINEPREFIX" && kill "$p"
+    done
+}
+
 # Z: is the home folder, not /; and no letters Wine made for removable drives
 fix_drives()
 {
@@ -532,6 +551,7 @@ watch_chitubox_update()  # PID
                 exit
             done
         done
+        stop_chitumanager
     ) < /dev/null >> "$LOG" 2>&1 &
 }
 
@@ -541,6 +561,7 @@ start_chitubox()  # FILE...
     offer_chitubox_update
     busy "Starting CHITUBOX…"
     fix_drives
+    hide_tray_window
     apply_scale
     setup_gpu
     # the menu entry: points at this AppImage, also after it moved or was renamed, and has this version's actions
