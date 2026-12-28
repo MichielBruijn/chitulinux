@@ -135,7 +135,7 @@ class Window(Gtk.Window):
             heading.set_margin_top(6)
             box.pack_start(heading, False, False, 0)
             grid = Gtk.Grid(column_spacing=12, row_spacing=6)
-            items = [('', 'Automatic (DXVK chooses)')]
+            items = [('', 'Automatic')]
             if '0x8086' in vendors:
                 items.append(('intel', 'Integrated GPU (Intel)'))
             if '0x10de' in vendors:

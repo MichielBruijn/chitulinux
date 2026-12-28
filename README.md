@@ -29,8 +29,9 @@ Under a plain Wine it either hangs at the start or closes when you make a new pr
 And as with [TopSo'Linux](https://github.com/MichielBruijn/topsolinux), whose patched Wine this uses:
 
 - text and icons at the desktop's scale, or one you choose (right-click the app icon → Settings)
-- choose the GPU on a laptop with two (Intel or NVIDIA) in Settings; GNOME's "Launch Using Discrete
-  Graphics Card" is ignored, under it CHITUBOX could hang in NVIDIA's Vulkan driver
+- on a laptop with Intel and NVIDIA graphics CHITUBOX draws on Intel: on NVIDIA it could hang in the Vulkan
+  driver (100% CPU, nothing happens). Settings still lets you choose NVIDIA; GNOME's "Launch Using Discrete
+  Graphics Card" is ignored
 - SpaceMouse speeds, directions and axes, used right away (right-click the app icon → SpaceMouse settings;
   `wine/patches/0094-*`)
 - `Z:` is your home folder, no drive letters for USB sticks and SD cards

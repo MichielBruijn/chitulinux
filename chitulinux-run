@@ -295,9 +295,22 @@ apply_scale()
     esac
 }
 
+# a laptop with its screen on Intel and an NVIDIA GPU next to it
+hybrid_intel()
+{
+    local d
+    grep -qs 0x10de /sys/class/drm/card*/device/vendor || return 1
+    for d in /sys/class/drm/card*/device; do
+        [ "$(cat "$d/boot_vga" 2>/dev/null)" = 1 ] && [ "$(cat "$d/vendor" 2>/dev/null)" = 0x8086 ] && return 0
+    done
+    return 1
+}
+
 setup_gpu()
 {
     local mode="${CHITUBOX_GPU:-$(cat "$DATA/gpu" 2>/dev/null)}"
+    # left to itself DXVK takes the NVIDIA GPU, where CHITUBOX's render threads can spin forever in the driver
+    case "$mode" in ''|auto) ! hybrid_intel || mode=intel ;; esac
     # GNOME's "Launch Using Discrete Graphics Card" (can't be hidden per app) hangs CHITUBOX's
     # render threads in NVIDIA's Vulkan driver: only the setting picks the GPU
     unset __GLX_VENDOR_LIBRARY_NAME __NV_PRIME_RENDER_OFFLOAD __VK_LAYER_NV_optimus VK_LOADER_DRIVERS_SELECT DRI_PRIME
